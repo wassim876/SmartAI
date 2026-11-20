@@ -1,11 +1,13 @@
 import 'dart:io';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:image/image.dart' as image_codec;
 import 'package:file_picker/file_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:speech_to_text/speech_to_text.dart';
@@ -444,7 +446,6 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _sendMessage() async {
     final text = _controller.text.trim();
     if (text.isEmpty && _pendingAttachments.isEmpty) return;
-    _controller.clear();
     final attachments = List<_Attachment>.from(_pendingAttachments);
     // Capture context-dependent objects before any await
     final authProvider = context.read<AuthProvider>();
@@ -456,6 +457,48 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
 
+    // Prepare the image before clearing the composer so a read/format error
+    // leaves the user's text and attachment available to retry.
+    String? imageDataUrl;
+    final images =
+        attachments.where((a) => a.type == _AttachmentType.image).toList();
+    if (images.isNotEmpty) {
+      try {
+        final img = images.first;
+        final bytes = img.bytes ??
+            (img.path.isNotEmpty ? await File(img.path).readAsBytes() : null);
+        if (bytes == null || bytes.isEmpty) {
+          throw StateError(
+              'The image could not be read. Please attach it again.');
+        }
+        final decoded = image_codec.decodeImage(bytes);
+        if (decoded == null) {
+          throw FormatException(
+              'The selected image format is not supported. Please use JPEG or PNG.');
+        }
+        const maxImageDimension = 1600;
+        final longestSide = math.max(decoded.width, decoded.height);
+        final resized = longestSide > maxImageDimension
+            ? image_codec.copyResize(
+                decoded,
+                width:
+                    (decoded.width * maxImageDimension / longestSide).round(),
+                height:
+                    (decoded.height * maxImageDimension / longestSide).round(),
+              )
+            : decoded;
+        final mime = decoded.hasAlpha ? 'image/png' : 'image/jpeg';
+        final normalizedBytes = decoded.hasAlpha
+            ? image_codec.encodePng(resized)
+            : image_codec.encodeJpg(resized, quality: 85);
+        imageDataUrl = 'data:$mime;base64,${base64Encode(normalizedBytes)}';
+      } catch (e) {
+        _showSnack('Could not prepare image: ${_errorDescription(e)}');
+        return;
+      }
+    }
+
+    _controller.clear();
     setState(() {
       _pendingAttachments.clear();
       _messages.add({'role': 'user', 'text': text, 'attachments': attachments});
@@ -476,26 +519,6 @@ class _ChatScreenState extends State<ChatScreen> {
         'role': m['role'] == 'ai' ? 'assistant' : 'user',
         'content': t,
       });
-    }
-
-    // Encode the first attached image as a data URI → routes to the vision model.
-    String? imageDataUrl;
-    final images =
-        attachments.where((a) => a.type == _AttachmentType.image).toList();
-    if (images.isNotEmpty) {
-      try {
-        final img = images.first;
-        // Prefer in-memory bytes (always present on web); fall back to the
-        // file path on native.
-        final bytes = img.bytes ??
-            (img.path.isNotEmpty ? await File(img.path).readAsBytes() : null);
-        if (bytes != null) {
-          final ext =
-              img.name.contains('.') ? img.name.split('.').last.toLowerCase() : 'jpg';
-          final mime = ext == 'png' ? 'image/png' : 'image/jpeg';
-          imageDataUrl = 'data:$mime;base64,${base64Encode(bytes)}';
-        }
-      } catch (_) {}
     }
 
     // Extract readable text from attached documents (PDF / txt / csv) so the
@@ -555,14 +578,17 @@ class _ChatScreenState extends State<ChatScreen> {
       });
       await authProvider.refreshCurrentUser();
       return;
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
+      final detail = _errorDescription(e);
       setState(() {
         _isTyping = false;
         _isStreaming = false;
         _messages.add({
           'role': 'ai',
-          'text': 'Sorry — I couldn\'t get a response. Please try again.'
+          'text': detail.isEmpty
+              ? 'Sorry — I couldn\'t get a response. Please try again.'
+              : 'Sorry — I couldn\'t get a response. $detail',
         });
       });
       return;
@@ -579,6 +605,11 @@ class _ChatScreenState extends State<ChatScreen> {
     // nim-chat incremented usage server-side; refresh the local counter.
     await authProvider.refreshCurrentUser();
     await _saveChatToFirestore();
+  }
+
+  String _errorDescription(Object error) {
+    return error.toString().replaceFirst(
+        RegExp(r'^(Exception|StateError|FormatException):\s*'), '');
   }
 
   Future<void> _saveChatToFirestore() async {

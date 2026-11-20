@@ -18,16 +18,9 @@ export interface ChatModel {
 // id; anything not on this list is rejected with 400 rather than forwarded to
 // NVIDIA, so a caller can't bill arbitrary (or huge) models to our key.
 //
-// Every entry below was verified end-to-end against our own API key on
-// 2026-08-30. Two things to know before editing this list:
-//
-//  1. NVIDIA retires models. A dead id returns HTTP 410 and every request
-//     fails. `meta/llama-3.1-8b-instruct` (the old hardcoded default) died on
-//     2026-08-26 and took chat + translation down with it.
-//  2. The public catalog is NOT the same as what our account can call.
-//     `curl https://integrate.api.nvidia.com/v1/models` lists ~83 models, but
-//     most return 404 "Not found for account" for us. Always probe a candidate
-//     with a real request before adding it here.
+// NVIDIA retires models regularly. The public catalog does not guarantee that
+// a model is enabled for this account, so probe candidates with a real request
+// before changing the deployed model.
 export const CHAT_MODELS: ChatModel[] = [
   {
     id: 'nvidia/nemotron-3.5-lightning-30b-a3b',
@@ -45,13 +38,8 @@ export const CHAT_MODELS: ChatModel[] = [
     vision: false,
   },
   {
-    id: 'meta/llama-3.2-90b-vision-instruct',
-    label: 'Llama 3.2 90B Vision',
-    vision: true,
-  },
-  {
-    id: 'meta/llama-3.2-11b-vision-instruct',
-    label: 'Llama 3.2 11B Vision',
+    id: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    label: 'Nemotron 3.5 Super VL',
     vision: true,
   },
 ];
@@ -67,7 +55,8 @@ export const DEFAULT_CHAT_MODEL =
 
 /// Used whenever the request carries an image, regardless of the picked model.
 export const DEFAULT_VISION_MODEL =
-  Deno.env.get('NIM_VISION_MODEL') ?? 'meta/llama-3.2-90b-vision-instruct';
+  Deno.env.get('NIM_VISION_MODEL') ??
+  'nvidia/nemotron-3.5-super-vl-120b-a12b';
 
 /// Resolves the model to call.
 ///

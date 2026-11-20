@@ -135,8 +135,11 @@ class AiService {
       throw Exception('Unexpected response from $name');
     } on FunctionException catch (e) {
       final details = e.details;
+      final error = details is Map ? details['error'] : null;
       final msg = (details is Map
-              ? (details['message'] ?? details['error'])
+              ? (details['message'] ??
+                  details['detail'] ??
+                  (error == 'nvidia_error' ? null : error))
               : null)
           ?.toString();
       if (e.status == 429) {
