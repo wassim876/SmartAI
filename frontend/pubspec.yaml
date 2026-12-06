@@ -27,6 +27,9 @@ dependencies:
   image_picker: ^1.1.2
   file_picker: ^11.0.2
   image: ^4.13.1
+  archive: ^4.7.1
+  html: ^0.15.6
+  xml: ^7.0.1
   url_launcher: ^6.3.0
 
 #Voice (on-device speech-to-text + text-to-speech)

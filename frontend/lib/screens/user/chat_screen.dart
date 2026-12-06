@@ -18,6 +18,7 @@ import '../../l10n/app_localizations.dart';
 import '../../services/admin_notification_service.dart';
 import '../../services/supabase_data_service.dart';
 import '../../services/ai_service.dart';
+import '../../services/document_text_extractor.dart';
 import '../../theme/dark_mode_helpers.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -335,6 +336,14 @@ class _ChatScreenState extends State<ChatScreen> {
             'xlsx',
             'ppt',
             'pptx',
+            'md',
+            'json',
+            'html',
+            'htm',
+            'rtf',
+            'odt',
+            'ods',
+            'odp',
             'txt',
             'csv',
             'mp3',
@@ -364,8 +373,7 @@ class _ChatScreenState extends State<ChatScreen> {
       setState(() => _pendingAttachments.removeAt(index));
 
   /// Extracts readable text from a document attachment so the (text-only) chat
-  /// model can "read" it. Supports PDF (via Syncfusion) and plain text/CSV.
-  /// Returns null for formats we can't parse client-side (doc/xls/ppt).
+  /// model can "read" it. Supports PDF, Office/OpenDocument, HTML, RTF, and text.
   Future<String?> _extractDocText(_Attachment a) async {
     final bytes =
         a.bytes ?? (a.path.isNotEmpty ? await File(a.path).readAsBytes() : null);
@@ -378,7 +386,17 @@ class _ChatScreenState extends State<ChatScreen> {
         document.dispose();
         return text.trim();
       }
-      if (ext == 'txt' || ext == 'csv') {
+      if (ext == 'pptx') return extractPptxText(bytes);
+      if (ext == 'docx') return extractDocxText(bytes);
+      if (ext == 'xlsx') return extractXlsxText(bytes);
+      if (ext == 'odt' || ext == 'ods' || ext == 'odp') {
+        return extractOpenDocumentText(bytes, ext);
+      }
+      if (ext == 'html' || ext == 'htm') return extractHtmlText(bytes);
+      if (ext == 'rtf') {
+        return extractRtfText(utf8.decode(bytes, allowMalformed: true));
+      }
+      if (ext == 'txt' || ext == 'csv' || ext == 'md' || ext == 'json') {
         return utf8.decode(bytes, allowMalformed: true).trim();
       }
     } catch (_) {
@@ -521,8 +539,8 @@ class _ChatScreenState extends State<ChatScreen> {
       });
     }
 
-    // Extract readable text from attached documents (PDF / txt / csv) so the
-    // text-only chat model can actually read them.
+    // Extract readable text from attached documents so the text-only chat
+    // model can actually read them.
     final docParts = <String>[];
     for (final d in attachments
         .where((a) => a.type == _AttachmentType.document)) {
@@ -534,6 +552,14 @@ class _ChatScreenState extends State<ChatScreen> {
             ? '${text.substring(0, maxChars)}\n…[truncated]'
             : text;
         docParts.add('----- "${d.name}" -----\n$clipped');
+      } else {
+        final extension = d.name.toLowerCase().split('.').last;
+        final convertTo = const {'doc': 'docx', 'xls': 'xlsx', 'ppt': 'pptx'}
+            [extension];
+        docParts.add(
+          '----- "${d.name}" -----\n'
+          '${convertTo != null ? 'Legacy .$extension files are not supported. Convert this file to .$convertTo and attach it again.' : 'No readable text could be extracted from this file; its contents were not provided to the AI.'}',
+        );
       }
     }
     final docContext = docParts.join('\n\n');
